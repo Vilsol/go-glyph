@@ -3,6 +3,8 @@
 package glyph
 
 import (
+	"cmp"
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,8 +14,35 @@ import (
 // family names; there is no fontconfig dependency.
 func systemFontDirs() []string {
 	home, _ := os.UserHomeDir()
-	return linuxFontDirs(home, os.Getenv("XDG_DATA_HOME"),
+	dirs := linuxFontDirs(home, os.Getenv("XDG_DATA_HOME"),
 		os.Getenv("XDG_DATA_DIRS"))
+	return append(dirs, fontconfigDirs(cmp.Or(os.Getenv("FONTCONFIG_FILE"),
+		"/etc/fonts/fonts.conf"))...)
+}
+
+// fontconfigDirs lists the directories that fontconfig's configuration names:
+// its main file and the conf.d beside it. On NixOS nothing else says where the
+// fonts of the system are. Those relative to a home are in linuxFontDirs.
+func fontconfigDirs(file string) (dirs []string) {
+	files, _ := filepath.Glob(filepath.Join(filepath.Dir(file), "conf.d", "*.conf"))
+	for _, name := range append([]string{file}, files...) {
+		data, err := os.ReadFile(name)
+		if err != nil {
+			continue
+		}
+		var conf struct {
+			Dirs []string `xml:"dir"`
+		}
+		if xml.Unmarshal(data, &conf) != nil {
+			continue
+		}
+		for _, dir := range conf.Dirs {
+			if dir = strings.TrimSpace(dir); filepath.IsAbs(dir) {
+				dirs = append(dirs, dir)
+			}
+		}
+	}
+	return dirs
 }
 
 // linuxFontDirs builds the font directory list from the XDG Base Directory

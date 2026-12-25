@@ -212,9 +212,8 @@ func (ctx *Context) buildScriptFallbacks(clusters []graphemeCluster,
 		// stops every scroll re-layout from rescanning all fallback fonts.
 		res, ok := ctx.fallbackResolve[cl.text]
 		if !ok {
-			path, isColor := ctx.probeFallback(cl.text, wantColor, ensureFont)
-			res = fbResolution{path: path, isColor: isColor}
-			ctx.cacheFallback(cl.text, res)
+			res = ctx.resolveFallback(cl.text, wantColor,
+				wantColor && baseFont.covers(cl.text), ensureFont)
 		}
 		if res.path == "" {
 			continue // no fallback: base font renders (tofu)
@@ -312,6 +311,7 @@ func (ctx *Context) emojiAdvance(text string, em float64) (float64, bool) {
 	if !(em > 0) {
 		return 0, false
 	}
+	ctx.addSystemFonts()
 	for _, path := range ctx.fallbackPaths {
 		cov := loadCoverage(path)
 		if cov == nil || !cov.color || !cov.covers(text) {
@@ -670,10 +670,8 @@ func (ctx *Context) applyRichScriptFallbacks(clusters []graphemeCluster,
 		res, cached := ctx.fallbackResolve[cl.text]
 		if !cached {
 			fontSize := runFont.size
-			path, isColor := ctx.probeFallback(cl.text, false,
+			res = ctx.resolveFallback(cl.text, false, false,
 				func(p string) ftFont { return ensureFont(p, fontSize, runFont.vary) })
-			res = fbResolution{path: path, isColor: isColor}
-			ctx.cacheFallback(cl.text, res)
 		}
 		if res.path == "" {
 			continue // no fallback: run font renders (tofu)

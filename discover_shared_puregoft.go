@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/go-text/typesetting/font"
 )
@@ -88,6 +89,7 @@ type systemFonts struct {
 var (
 	systemFontsOnce sync.Once
 	systemFontsVal  *systemFonts
+	systemFontsRead atomic.Bool // systemFontsOnce is done
 )
 
 // cachedSystemFonts returns the system font scan, running it on the first
@@ -97,7 +99,10 @@ var (
 // the first NewContext are not seen by later Contexts in the same process;
 // AddFontFile registers them.
 func cachedSystemFonts() *systemFonts {
-	systemFontsOnce.Do(func() { systemFontsVal = scanSystemFonts() })
+	systemFontsOnce.Do(func() {
+		systemFontsVal = scanSystemFonts()
+		systemFontsRead.Store(true)
+	})
 	return systemFontsVal
 }
 
@@ -144,14 +149,18 @@ func (ctx *Context) discoverSystemFonts() {
 	ctx.fontItalics = maps.Clone(sf.fontItalics)
 	ctx.families = maps.Clone(sf.families)
 	ctx.colorPaths = slices.Clone(sf.color)
-	// assembleFallbacks builds a new slice, so the shared tiers (and
-	// orderCJKForLang's result, which can be sf.cjk itself) are not aliased.
-	cjk := orderCJKForLang(sf.cjk, sf.cjkFams, ctx.lang)
-	ctx.fallbackPaths = assembleFallbacks(sf.color, sf.emoji, cjk,
-		sf.script, sf.general)
+	ctx.fallbackPaths = sf.fallbacks(ctx.lang)
 	// The sans-serif alias is the same face genericFallback uses for an
 	// unresolved family. It is "" only when no sans family was found.
 	ctx.fallbackBase = sf.fontPaths["sans-serif"]
+}
+
+// fallbacks returns the fallback order for a locale.
+func (sf *systemFonts) fallbacks(lang string) []string {
+	// assembleFallbacks builds a new slice, so the shared tiers (and
+	// orderCJKForLang's result, which can be sf.cjk itself) are not aliased.
+	return assembleFallbacks(sf.color, sf.emoji,
+		orderCJKForLang(sf.cjk, sf.cjkFams, lang), sf.script, sf.general)
 }
 
 // fillDefaultKeys sets each key to path when discovery did not set it, so

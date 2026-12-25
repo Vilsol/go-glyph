@@ -31,6 +31,7 @@ type Context struct {
 	fallbackPaths []string               // script fallback fonts (CJK, Arabic, etc.)
 	fallbackBase  string                 // default sans face; see orderTextFallbacks
 	colorPaths    []string               // color-emoji fonts (CBDT/CBLC), render side
+	systemPending bool                   // the system's fonts are not in yet; see addSystemFonts
 
 	// families is a case-folded set of collected family names
 	// (lower(displayName) → first-seen display case). Built at
@@ -126,7 +127,11 @@ func NewContext(scaleFactor float32) (*Context, error) {
 	setFTLib(ctx.ftLib)
 	// Fills fontPaths, fontWeights, fontItalics, families, colorPaths and
 	// fallbackPaths from the once-per-process system font scan.
-	ctx.discoverSystemFonts()
+	if len(appFontPaths) > 0 {
+		ctx.discoverAppFonts()
+	} else {
+		ctx.discoverSystemFonts()
+	}
 	setFTFontPaths(ctx.fontPaths)
 	setFTScriptFallbacks(ctx.fallbackPaths, ctx.fallbackBase)
 	setFTColorFallbacks(ctx.colorPaths)
@@ -137,7 +142,9 @@ func NewContext(scaleFactor float32) (*Context, error) {
 	// Warm the fallback coverage cache off the layout path, once per
 	// process (see warmFallbackCoverageOnce). fallbackPaths is never
 	// mutated after discovery, so the goroutine reads a stable slice.
-	warmFallbackCoverageOnce(ctx.fallbackPaths)
+	if len(appFontPaths) == 0 {
+		warmFallbackCoverageOnce(ctx.fallbackPaths)
+	}
 	return ctx, nil
 }
 
@@ -259,10 +266,12 @@ func describeFontFaces(path string) (faces []faceInfo) {
 	// os.Stat follows symlinks: symlinked fonts, common on Linux, still pass.
 	// A swap between Stat and Open is possible, but needs write access to the
 	// font directory.
-	if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
-		return nil
+	if _, app := appFonts[path]; !app {
+		if fi, err := os.Stat(path); err != nil || !fi.Mode().IsRegular() {
+			return nil
+		}
 	}
-	f, err := os.Open(path)
+	f, err := openFontFile(path)
 	if err != nil {
 		return nil
 	}
@@ -557,18 +566,36 @@ func newFontScan(ctx *Context) *fontScan {
 // would then parse whatever font files an attacker put there. Unreadable
 // dirs and entries are skipped silently; a missing font dir is normal.
 func (s *fontScan) walkDirs(dirs []string, aliases aliasTable) {
+	walked := map[string]bool{}
 	for _, dir := range dirs {
-		if !filepath.IsAbs(dir) {
-			continue
+		if filepath.IsAbs(dir) {
+			s.walkDir(dir, aliases, walked)
 		}
-		_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
-			if err != nil || d.IsDir() {
+	}
+}
+
+// walkDir follows links to directories, of which the font directories of Nix
+// profiles consist. walked has the real paths of those it has begun, so that
+// links in a circle end.
+func (s *fontScan) walkDir(dir string, aliases aliasTable, walked map[string]bool) {
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil || walked[dir] {
+		return
+	}
+	walked[dir] = true
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			if fi, err := os.Stat(path); err == nil && fi.IsDir() {
+				s.walkDir(path, aliases, walked)
 				return nil
 			}
-			s.consider(path, aliases)
-			return nil
-		})
-	}
+		}
+		s.consider(path, aliases)
+		return nil
+	})
 }
 
 // consider examines one candidate path and records it: its family/style

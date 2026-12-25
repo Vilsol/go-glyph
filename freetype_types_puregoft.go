@@ -332,9 +332,7 @@ func parseFace(path string) (cf *cachedFace, size int64) {
 	// resident bytes. Overestimate for .ttc collections (one face of many),
 	// which evicts earlier — the safe direction. On parse failure the entry
 	// is a negative cache hit; it costs nothing, so it gets size 0.
-	if st, err := f.Stat(); err == nil {
-		size = st.Size()
-	}
+	size = fontFileSize(f)
 
 	defer func() {
 		if r := recover(); r != nil {

@@ -3,7 +3,6 @@
 package glyph
 
 import (
-	"os"
 	"strconv"
 	"strings"
 
@@ -49,9 +48,9 @@ func splitFacePath(p string) (file string, index int) {
 // ReadAt on demand, so f must stay open while the loader is in use.
 // ok is false when the file cannot be opened or parsed, or when the face
 // index is out of range; f is nil in that case.
-func openFaceLoader(p string) (f *os.File, ld *ot.Loader, ok bool) {
+func openFaceLoader(p string) (f fontFile, ld *ot.Loader, ok bool) {
 	file, index := splitFacePath(p)
-	f, err := os.Open(file)
+	f, err := openFontFile(file)
 	if err != nil {
 		return nil, nil, false
 	}
